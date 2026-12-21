@@ -112,7 +112,7 @@ def run_app() -> None:
     try:
         df = load_data(uploaded)
     except Exception as exc:
-        st.error(f"CSV 读取失败：{exc}")
+        st.error(f"文件读取失败：{exc}")
         return
 
     left, right = st.columns([1.4, 1])
@@ -123,7 +123,7 @@ def run_app() -> None:
         st.metric("记录数", len(df))
         st.write("字段：", ", ".join(df.columns))
 
-    if st.button("🚀 开始分析", type="primary"):
+    if st.button("▶ 运行分析", type="primary", width="stretch"):
         try:
             if mode == "直接统计（基线）":
                 plan = local_plan(df, request)

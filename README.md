@@ -9,6 +9,8 @@ pip install -r requirements.txt
 streamlit run app.py
 ```
 
+Windows 用户也可以直接双击 `启动项目.bat`，它会自动选择可用端口、启动服务并打开浏览器。启动窗口需要保持打开。
+
 直接上传 `sample_sales.csv` 即可体验。若要启用 LLM 规划，设置 `OPENAI_API_KEY`；也支持通过 `OPENAI_BASE_URL` 和 `OPENAI_MODEL` 使用兼容接口。
 
 ## 三种实验模式
