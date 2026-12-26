@@ -1,7 +1,7 @@
 import pandas as pd
 import unittest
 
-from analysis_engine import execute_analysis, local_plan, trend_summary, validate_plan
+from analysis_engine import execute_analysis, local_plan, trend_summary, validate_plan, verify_result
 
 
 class AnalysisEngineTests(unittest.TestCase):
@@ -66,3 +66,63 @@ class AnalysisEngineTests(unittest.TestCase):
                 {"period": "2026-02", "销售额": 25},
             ],
         )
+
+    def test_profile_tool_reports_missing_and_duplicates(self):
+        frame = self.sales_df.copy()
+        frame.loc[2, "产品"] = None
+        frame = pd.concat([frame, frame.iloc[[0]]], ignore_index=True)
+
+        result = execute_analysis(frame, local_plan(frame, "查看数据概览和缺失值"))
+
+        self.assertEqual(result["tool"], "profile")
+        self.assertEqual(result["quality"]["duplicate_rows"], 1)
+        product_row = result["summary"].loc[result["summary"]["column"] == "产品"].iloc[0]
+        self.assertEqual(product_row["missing"], 1)
+
+    def test_correlation_tool_returns_numeric_pairs(self):
+        frame = self.sales_df.copy()
+        frame["数量"] = [1, 2, 3]
+        result = execute_analysis(frame, local_plan(frame, "分析字段相关性"))
+
+        self.assertEqual(result["tool"], "correlation")
+        self.assertIn("column_a", result["summary"].columns)
+        self.assertGreaterEqual(len(result["summary"]), 1)
+
+    def test_outlier_tool_detects_iqr_outlier(self):
+        frame = pd.DataFrame({"销售额": [10, 11, 12, 1000]})
+        result = execute_analysis(frame, local_plan(frame, "找出销售额异常值"))
+
+        self.assertEqual(result["tool"], "outlier")
+        self.assertEqual(result["outlier_count"], 1)
+
+    def test_verify_result_checks_group_sum(self):
+        plan = local_plan(self.sales_df, "按产品汇总销售额")
+        result = execute_analysis(self.sales_df, plan)
+
+        verification = verify_result(self.sales_df, plan, result)
+
+        self.assertTrue(verification["passed"])
+        self.assertTrue(all(check["passed"] for check in verification["checks"]))
+
+    def test_verify_result_rejects_wrong_trend_total(self):
+        plan = local_plan(self.sales_df, "分析销售额变化，按月趋势")
+        result = execute_analysis(self.sales_df, plan)
+        result["summary"].loc[0, "销售额"] = 999
+
+        self.assertFalse(verify_result(self.sales_df, plan, result)["passed"])
+
+    def test_verify_result_rejects_tampered_outlier_count(self):
+        frame = pd.DataFrame({"销售额": [10, 11, 12, 1000]})
+        plan = local_plan(frame, "找出销售额异常值")
+        result = execute_analysis(frame, plan)
+        result["outlier_count"] = 0
+
+        self.assertFalse(verify_result(frame, plan, result)["passed"])
+
+    def test_verify_result_rejects_tampered_outlier_bounds(self):
+        frame = pd.DataFrame({"销售额": [10, 11, 12, 1000]})
+        plan = local_plan(frame, "找出销售额异常值")
+        result = execute_analysis(frame, plan)
+        result["bounds"]["lower"] = -999
+
+        self.assertFalse(verify_result(frame, plan, result)["passed"])
