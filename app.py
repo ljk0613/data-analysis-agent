@@ -7,6 +7,7 @@ from typing import Any, Dict, List
 import matplotlib.pyplot as plt
 import pandas as pd
 import streamlit as st
+from streamlit.errors import StreamlitSecretNotFoundError
 
 from analysis_engine import execute_analysis, local_plan, numeric_columns, text_columns, tool_profile
 
@@ -16,9 +17,9 @@ st.set_page_config(page_title="AI 数据分析助手", page_icon="📊", layout=
 SUPPORTED_FILE_TYPES = ["csv", "xlsx", "xls", "json", "parquet"]
 
 
-def load_data(uploaded) -> pd.DataFrame:
+def _read_data(raw: bytes, filename: str) -> pd.DataFrame:
     """Load a supported tabular file based on its filename extension."""
-    suffix = os.path.splitext(uploaded.name)[1].lower()
+    suffix = os.path.splitext(filename)[1].lower()
     readers = {
         ".csv": pd.read_csv,
         ".xlsx": pd.read_excel,
@@ -30,7 +31,6 @@ def load_data(uploaded) -> pd.DataFrame:
     if reader is None:
         supported = ", ".join(SUPPORTED_FILE_TYPES)
         raise ValueError(f"不支持的文件类型：{suffix or '无扩展名'}。支持：{supported}")
-    raw = uploaded.getvalue() if hasattr(uploaded, "getvalue") else uploaded.read()
     source = io.BytesIO(raw)
     if suffix in {".xlsx", ".xls"}:
         sheets = pd.read_excel(source, sheet_name=None)
@@ -42,13 +42,33 @@ def load_data(uploaded) -> pd.DataFrame:
     return df
 
 
+@st.cache_data(show_spinner=False, max_entries=2)
+def load_data_bytes(raw: bytes, filename: str) -> pd.DataFrame:
+    """Cache parsed uploads so Streamlit reruns do not re-read large files."""
+    return _read_data(raw, filename)
+
+
+def load_data(uploaded) -> pd.DataFrame:
+    raw = uploaded.getvalue() if hasattr(uploaded, "getvalue") else uploaded.read()
+    return load_data_bytes(raw, uploaded.name)
+
+
+def get_setting(name: str) -> str | None:
+    """Read deployment secrets first, then fall back to local environment variables."""
+    try:
+        value = st.secrets.get(name)
+    except (FileNotFoundError, StreamlitSecretNotFoundError):
+        value = None
+    return value or os.getenv(name)
+
+
 def llm_plan(request: str, df: pd.DataFrame) -> Dict[str, Any] | None:
-    api_key = os.getenv("OPENAI_API_KEY")
+    api_key = get_setting("OPENAI_API_KEY") or get_setting("openai_api_key")
     if not api_key:
         return None
     try:
         from openai import OpenAI
-        client = OpenAI(api_key=api_key, base_url=os.getenv("OPENAI_BASE_URL"))
+        client = OpenAI(api_key=api_key, base_url=get_setting("OPENAI_BASE_URL"))
         prompt = (
             f"数据字段: {tool_profile(df)}\n用户需求: {request}\n"
             "只返回 JSON。普通分类汇总使用 "
@@ -56,7 +76,7 @@ def llm_plan(request: str, df: pd.DataFrame) -> Dict[str, Any] | None:
             "用户要求趋势、变化或按月分析时使用 "
             "{\"tool\":\"trend\",\"metric\":列名或null,\"date_column\":日期列名,\"group_by\":产品列名或null}。"
         )
-        out = client.chat.completions.create(model=os.getenv("OPENAI_MODEL", "gpt-4o-mini"), messages=[{"role": "user", "content": prompt}], temperature=0)
+        out = client.chat.completions.create(model=get_setting("OPENAI_MODEL") or "gpt-4o-mini", messages=[{"role": "user", "content": prompt}], temperature=0)
         return json.loads(out.choices[0].message.content)
     except Exception as exc:
         st.warning(f"LLM 规划失败，已切换本地 Agent：{exc}")
