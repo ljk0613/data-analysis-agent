@@ -1,7 +1,4 @@
-import io
-import json
 import os
-import re
 from typing import Any, Dict, List
 
 import matplotlib.pyplot as plt
@@ -9,65 +6,17 @@ import pandas as pd
 import streamlit as st
 from streamlit.errors import StreamlitSecretNotFoundError
 
-from analysis_engine import execute_analysis, local_plan, numeric_columns, text_columns, tool_profile, verify_result
+from analysis_engine import execute_analysis, local_plan, numeric_columns, text_columns, verify_result
+from data_loader import SUPPORTED_FILE_TYPES, read_data
+from llm_agent import final_report, plan_tool_call
 
 st.set_page_config(page_title="AI 数据分析助手", page_icon="📊", layout="wide")
-
-
-SUPPORTED_FILE_TYPES = ["csv", "xlsx", "xls", "json", "parquet"]
-
-
-TOOL_DEFINITIONS = [
-    {"type": "function", "function": {"name": "aggregate", "description": "按分类字段汇总数值字段", "parameters": {"type": "object", "properties": {"metric": {"type": ["string", "null"]}, "group_by": {"type": ["string", "null"]}}, "required": ["metric", "group_by"]}}},
-    {"type": "function", "function": {"name": "trend", "description": "按月分析数值字段趋势", "parameters": {"type": "object", "properties": {"metric": {"type": "string"}, "date_column": {"type": "string"}, "group_by": {"type": ["string", "null"]}}, "required": ["metric", "date_column", "group_by"]}}},
-    {"type": "function", "function": {"name": "profile", "description": "检查数据字段、缺失值、重复值和唯一值", "parameters": {"type": "object", "properties": {}, "additionalProperties": False}}},
-    {"type": "function", "function": {"name": "correlation", "description": "计算数值字段之间的相关性", "parameters": {"type": "object", "properties": {}, "additionalProperties": False}}},
-    {"type": "function", "function": {"name": "outlier", "description": "使用 IQR 方法检测数值字段异常值", "parameters": {"type": "object", "properties": {"metric": {"type": "string"}}, "required": ["metric"]}}},
-]
-
-
-def _read_csv(raw: bytes) -> pd.DataFrame:
-    """Read CSV text saved by Excel, which is often GB18030 rather than UTF-8."""
-    if raw[:2] in (b"\xff\xfe", b"\xfe\xff"):
-        return pd.read_csv(io.BytesIO(raw), encoding="utf-16")
-    last_error: UnicodeDecodeError | None = None
-    for encoding in ("utf-8-sig", "gb18030"):
-        try:
-            return pd.read_csv(io.BytesIO(raw), encoding=encoding)
-        except UnicodeDecodeError as exc:
-            last_error = exc
-    raise ValueError("CSV 文件编码无法识别，请另存为 UTF-8 或 GB18030 后重新上传。") from last_error
-
-
-def _read_data(raw: bytes, filename: str) -> pd.DataFrame:
-    """Load a supported tabular file based on its filename extension."""
-    suffix = os.path.splitext(filename)[1].lower()
-    readers = {
-        ".xlsx": pd.read_excel,
-        ".xls": pd.read_excel,
-        ".json": pd.read_json,
-        ".parquet": pd.read_parquet,
-    }
-    if suffix != ".csv" and suffix not in readers:
-        supported = ", ".join(SUPPORTED_FILE_TYPES)
-        raise ValueError(f"不支持的文件类型：{suffix or '无扩展名'}。支持：{supported}")
-    source = io.BytesIO(raw)
-    if suffix in {".xlsx", ".xls"}:
-        sheets = pd.read_excel(source, sheet_name=None)
-        df = pd.concat(sheets.values(), ignore_index=True)
-    elif suffix == ".csv":
-        df = _read_csv(raw)
-    else:
-        df = readers[suffix](source)
-    if "Revenue" not in df.columns and {"Quantity", "Price"}.issubset(df.columns):
-        df["Revenue"] = pd.to_numeric(df["Quantity"], errors="coerce") * pd.to_numeric(df["Price"], errors="coerce")
-    return df
 
 
 @st.cache_data(show_spinner=False, max_entries=2)
 def load_data_bytes(raw: bytes, filename: str) -> pd.DataFrame:
     """Cache parsed uploads so Streamlit reruns do not re-read large files."""
-    return _read_data(raw, filename)
+    return read_data(raw, filename)
 
 
 def load_data(uploaded) -> pd.DataFrame:
@@ -85,34 +34,18 @@ def get_setting(name: str) -> str | None:
 
 
 def llm_tool_call(request: str, df: pd.DataFrame) -> Dict[str, Any] | None:
+    """Plan with an OpenAI-compatible model; return None to fall back to local rules."""
     api_key = get_setting("OPENAI_API_KEY") or get_setting("openai_api_key")
     if not api_key:
         return None
     try:
         from openai import OpenAI
+
         client = OpenAI(api_key=api_key, base_url=get_setting("OPENAI_BASE_URL"))
-        prompt = (
-            f"数据字段: {tool_profile(df)}\n用户需求: {request}\n"
-            "请选择一个最适合的工具。必须调用工具，不要直接回答分析结果。"
-        )
-        messages = [{"role": "system", "content": "你是数据分析 Agent，只能通过工具完成数据分析。"}, {"role": "user", "content": prompt}]
-        out = client.chat.completions.create(
-            model=get_setting("OPENAI_MODEL") or "gpt-4o-mini",
-            messages=messages,
-            tools=TOOL_DEFINITIONS,
-            tool_choice="required",
-            parallel_tool_calls=False,
-            temperature=0,
-        )
-        message = out.choices[0].message
-        if not message.tool_calls or len(message.tool_calls) != 1:
-            raise ValueError("LLM 必须返回且只能返回一个工具调用。")
-        call = message.tool_calls[0]
-        arguments = json.loads(call.function.arguments or "{}")
-        if not isinstance(arguments, dict):
-            raise ValueError("工具参数不是 JSON 对象。")
-        arguments["tool"] = call.function.name
-        return {"plan": arguments, "client": client, "messages": messages, "assistant_message": message, "tool_call_id": call.id}
+        model = get_setting("OPENAI_MODEL") or "gpt-4o-mini"
+        state = plan_tool_call(client, model, request, df)
+        state.update({"client": client, "model": model})
+        return state
     except Exception as exc:
         st.warning(f"LLM 规划失败，已切换本地 Agent：{exc}")
         return None
@@ -121,18 +54,8 @@ def llm_tool_call(request: str, df: pd.DataFrame) -> Dict[str, Any] | None:
 def llm_final_report(state: Dict[str, Any], result: Dict[str, Any], verification: Dict[str, Any]) -> str | None:
     """Send the verified tool output back through the same Tool Calling conversation."""
     try:
-        safe_result = {key: value for key, value in result.items() if key not in {"summary", "category_summary", "correlation_matrix"}}
-        if result.get("tool") in {"aggregate", "trend", "profile", "correlation"} and isinstance(result.get("summary"), pd.DataFrame):
-            safe_result["summary_preview"] = result["summary"].head(20).to_dict("records")
-        followup = list(state["messages"])
-        followup.append(state["assistant_message"])
-        followup.append({"role": "tool", "tool_call_id": state["tool_call_id"], "content": json.dumps({"result": safe_result, "verification": verification}, ensure_ascii=False, default=str)})
-        out = state["client"].chat.completions.create(
-            model=get_setting("OPENAI_MODEL") or "gpt-4o-mini",
-            messages=followup + [{"role": "user", "content": "请基于已验证的工具结果，用中文给出简洁分析结论；不要重新计算或编造数据。"}],
-            temperature=0,
-        )
-        return out.choices[0].message.content
+        text, _ = final_report(state["client"], state["model"], state, result, verification)
+        return text
     except Exception as exc:
         st.warning(f"LLM 报告生成失败，已显示本地报告：{exc}")
         return None

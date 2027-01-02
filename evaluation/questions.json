@@ -1,0 +1,74 @@
+[
+  {
+    "dataset": "sample_sales.csv",
+    "question": "按产品汇总销售额，找出最高的产品",
+    "tool": "aggregate",
+    "expected": {"top_item": "笔记本电脑", "top_value": 58500, "total": 118300}
+  },
+  {
+    "dataset": "sample_sales.csv",
+    "question": "分析销售额的变化趋势",
+    "tool": "trend",
+    "expected": {"top_item": "笔记本电脑", "total": 118300}
+  },
+  {
+    "dataset": "sample_sales.csv",
+    "question": "数据质量如何？有没有缺失值？",
+    "tool": "profile",
+    "expected": {"rows": 9, "quality.duplicate_rows": 0}
+  },
+  {
+    "dataset": "sample_sales.csv",
+    "question": "销售额有异常值吗？",
+    "tool": "outlier",
+    "expected": {"metric": "销售额", "outlier_count": 0}
+  },
+  {
+    "dataset": "sample_sales.csv",
+    "question": "销售额和数量有关系吗？",
+    "tool": "correlation",
+    "expected": {"total": 2, "mean": 0.04255}
+  },
+  {
+    "dataset": "sample_sales.csv",
+    "question": "每个产品卖了多少件？",
+    "tool": "aggregate",
+    "expected": {"metric": "数量", "top_item": "耳机", "top_value": 105}
+  },
+  {
+    "dataset": "sample_sales.csv",
+    "question": "销售额和数量的联系大吗？",
+    "tool": "correlation",
+    "expected": {"total": 2, "mean": 0.04255}
+  },
+  {
+    "dataset": "evaluation/datasets/orders.csv",
+    "question": "哪个产品的销售额最高？",
+    "tool": "aggregate",
+    "expected": {"top_item": "鼠标", "top_value": 164000, "total": 191000}
+  },
+  {
+    "dataset": "evaluation/datasets/orders.csv",
+    "question": "按月分析销售额趋势",
+    "tool": "trend",
+    "expected": {"top_item": "鼠标", "total": 191000}
+  },
+  {
+    "dataset": "evaluation/datasets/orders.csv",
+    "question": "检查数据质量，看看有没有重复行",
+    "tool": "profile",
+    "expected": {"rows": 10, "quality.duplicate_rows": 1}
+  },
+  {
+    "dataset": "evaluation/datasets/orders.csv",
+    "question": "找出销售额的异常值",
+    "tool": "outlier",
+    "expected": {"metric": "销售额", "outlier_count": 1}
+  },
+  {
+    "dataset": "evaluation/datasets/orders.csv",
+    "question": "不同渠道的订单金额分别有多少？",
+    "tool": "aggregate",
+    "expected": {"group_by": "渠道", "top_item": "线上", "top_value": 177400, "total": 191000}
+  }
+]

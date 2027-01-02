@@ -55,3 +55,28 @@ class FileLoadingTests(unittest.TestCase):
         result = load_data(uploaded)
 
         self.assertEqual(result.to_dict("records"), [{"产品": "甲", "销售额": 10}])
+
+    def test_chinese_quantity_and_price_derive_revenue(self):
+        content = "产品,数量,单价\r\n机械键盘,10,300\r\n显示器,4,1200\r\n".encode("utf-8")
+        uploaded = UploadedData("orders.csv", io.BytesIO(content))
+
+        result = load_data(uploaded)
+
+        self.assertEqual(result["销售额"].tolist(), [3000, 4800])
+
+    def test_chinese_revenue_is_not_overwritten_when_present(self):
+        content = "产品,数量,单价,销售额\r\n机械键盘,10,300,2800\r\n".encode("utf-8")
+        uploaded = UploadedData("orders.csv", io.BytesIO(content))
+
+        result = load_data(uploaded)
+
+        self.assertEqual(result["销售额"].tolist(), [2800])
+
+    def test_chinese_revenue_skips_invalid_numbers_without_failing(self):
+        content = "产品,数量,单价\r\n机械键盘,十个,300\r\n".encode("utf-8")
+        uploaded = UploadedData("orders.csv", io.BytesIO(content))
+
+        result = load_data(uploaded)
+
+        self.assertEqual(len(result), 1)
+        self.assertTrue(result["销售额"].isna().all())
