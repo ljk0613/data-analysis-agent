@@ -26,26 +26,39 @@ TOOL_DEFINITIONS = [
 ]
 
 
+def _read_csv(raw: bytes) -> pd.DataFrame:
+    """Read CSV text saved by Excel, which is often GB18030 rather than UTF-8."""
+    if raw[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        return pd.read_csv(io.BytesIO(raw), encoding="utf-16")
+    last_error: UnicodeDecodeError | None = None
+    for encoding in ("utf-8-sig", "gb18030"):
+        try:
+            return pd.read_csv(io.BytesIO(raw), encoding=encoding)
+        except UnicodeDecodeError as exc:
+            last_error = exc
+    raise ValueError("CSV 文件编码无法识别，请另存为 UTF-8 或 GB18030 后重新上传。") from last_error
+
+
 def _read_data(raw: bytes, filename: str) -> pd.DataFrame:
     """Load a supported tabular file based on its filename extension."""
     suffix = os.path.splitext(filename)[1].lower()
     readers = {
-        ".csv": pd.read_csv,
         ".xlsx": pd.read_excel,
         ".xls": pd.read_excel,
         ".json": pd.read_json,
         ".parquet": pd.read_parquet,
     }
-    reader = readers.get(suffix)
-    if reader is None:
+    if suffix != ".csv" and suffix not in readers:
         supported = ", ".join(SUPPORTED_FILE_TYPES)
         raise ValueError(f"不支持的文件类型：{suffix or '无扩展名'}。支持：{supported}")
     source = io.BytesIO(raw)
     if suffix in {".xlsx", ".xls"}:
         sheets = pd.read_excel(source, sheet_name=None)
         df = pd.concat(sheets.values(), ignore_index=True)
+    elif suffix == ".csv":
+        df = _read_csv(raw)
     else:
-        df = reader(source)
+        df = readers[suffix](source)
     if "Revenue" not in df.columns and {"Quantity", "Price"}.issubset(df.columns):
         df["Revenue"] = pd.to_numeric(df["Quantity"], errors="coerce") * pd.to_numeric(df["Price"], errors="coerce")
     return df

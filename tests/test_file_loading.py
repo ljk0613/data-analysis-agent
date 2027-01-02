@@ -39,3 +39,19 @@ class FileLoadingTests(unittest.TestCase):
 
         with self.assertRaisesRegex(ValueError, "不支持的文件类型"):
             load_data(uploaded)
+
+    def test_gbk_csv_with_chinese_columns_is_loaded(self):
+        content = "产品,销售额\r\n甲,10\r\n乙,20\r\n".encode("gb18030")
+        uploaded = UploadedData("sales.csv", io.BytesIO(content))
+
+        result = load_data(uploaded)
+
+        self.assertEqual(result.to_dict("records"), [{"产品": "甲", "销售额": 10}, {"产品": "乙", "销售额": 20}])
+
+    def test_utf16_csv_with_bom_is_loaded(self):
+        content = "产品,销售额\r\n甲,10\r\n".encode("utf-16")
+        uploaded = UploadedData("sales.csv", io.BytesIO(content))
+
+        result = load_data(uploaded)
+
+        self.assertEqual(result.to_dict("records"), [{"产品": "甲", "销售额": 10}])
